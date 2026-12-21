@@ -1,47 +1,34 @@
 (async () => {
-  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-  if (!csrf) return console.error('Not logged in (no csrftoken cookie found).');
+  const sleep = ms => new Promise(r => setTimeout(r, ms + Math.random() * 1500));
+  const done = new Set();
+  let removed = 0, misses = 0;
 
-  const headers = {
-    'x-csrftoken': csrf,
-    'x-ig-app-id': '936619743392459',
-    'x-requested-with': 'XMLHttpRequest',
-    'content-type': 'application/x-www-form-urlencoded',
-  };
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  while (misses < 5) {
+    const link = [...document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')]
+      .find(a => !done.has(a.href));
 
-  // 1. Collect every saved post/reel ID
-  const ids = [];
-  let maxId = '';
-  do {
-    const res = await fetch(`/api/v1/feed/saved/posts/${maxId ? `?max_id=${maxId}` : ''}`, { headers, credentials: 'include' });
-    if (!res.ok) { console.error('Failed to list saved items:', res.status); break; }
-    const data = await res.json();
-    for (const it of data.items || []) {
-      const id = it.media?.pk || it.media?.id;
-      if (id) ids.push(String(id).split('_')[0]);
+    if (!link) {                       // nothing new: scroll to load more
+      window.scrollTo(0, document.body.scrollHeight);
+      await sleep(2500);
+      misses++;
+      continue;
     }
-    maxId = data.more_available ? data.next_max_id : '';
-    console.log(`Found ${ids.length} saved items...`);
-    await sleep(800);
-  } while (maxId);
+    misses = 0;
+    done.add(link.href);
+    link.click();
+    await sleep(2500);
 
-  if (!ids.length) return console.log('Nothing to unsave.');
-  if (!confirm(`Unsave ${ids.length} items? This cannot be undone.`)) return;
+    const icon = document.querySelector('svg[aria-label="Remove"]'); // the filled "saved" icon
+    if (icon) {
+      icon.closest('[role="button"], button').click();
+      console.log(`Unsaved #${++removed}`);
+    }
+    await sleep(1500);
 
-  // 2. Unsave in parallel batches
-  const BATCH = 5, PAUSE = 1500;
-  let ok = 0, fail = 0;
-  for (let i = 0; i < ids.length; i += BATCH) {
-    const results = await Promise.all(ids.slice(i, i + BATCH).map(id =>
-      fetch(`/api/v1/web/save/${id}/unsave/`, { method: 'POST', headers, credentials: 'include' })
-        .then(r => r.ok).catch(() => false)
-    ));
-    ok += results.filter(Boolean).length;
-    fail += results.filter(x => !x).length;
-    console.log(`Progress: ${ok} unsaved, ${fail} failed of ${ids.length}`);
-    if (fail >= 10 && ok === 0) { console.error('Stopping: requests are being rejected.'); break; }
-    await sleep(PAUSE + Math.random() * 1000);
+    const close = document.querySelector('svg[aria-label="Close"]');
+    if (close) close.closest('[role="button"], button').click();
+    else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+    await sleep(1500);
   }
-  console.log(`Done. Unsaved ${ok}, failed ${fail}.`);
+  console.log(`Done. Unsaved ${removed} items.`);
 })();
